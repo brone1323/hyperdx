@@ -341,7 +341,6 @@ const Tile = forwardRef(
       onTouchEnd,
       children,
       isHighlighted,
-      highlightTick,
       onDismissHighlight,
       isSelected,
       onSelect,
@@ -368,7 +367,6 @@ const Tile = forwardRef(
       onTouchEnd?: (e: React.TouchEvent) => void;
       children?: React.ReactNode; // Resizer tooltip
       isHighlighted?: boolean;
-      highlightTick?: number;
       onDismissHighlight?: () => void;
       isSelected?: boolean;
       onSelect?: (tileId: string) => void;
@@ -384,13 +382,9 @@ const Tile = forwardRef(
         setIsPulsing(false);
         return;
       }
-      // Drop the pulse class first, then re-apply on the next frame. This
-      // restarts the keyframe animation when the user re-clicks the same
-      // Slack link (highlightTick changes but isHighlighted stays true).
-      // The frame delay also ensures the tile's DOM node is mounted — a tile
-      // inside a just-expanded container or a just-switched tab needs the
-      // container/tab effects to flush before scrollIntoView can find it.
-      setIsPulsing(false);
+      // Defer to the next frame so the container expand / tab switch effects
+      // can flush before scrollIntoView runs — otherwise a tile inside a
+      // just-expanded container is not yet in the DOM.
       const raf = requestAnimationFrame(() => {
         setIsPulsing(true);
         document
@@ -402,7 +396,7 @@ const Tile = forwardRef(
         cancelAnimationFrame(raf);
         clearTimeout(t);
       };
-    }, [chart.id, isHighlighted, highlightTick]);
+    }, [chart.id, isHighlighted]);
 
     // YouTube-style 'f' key shortcut for fullscreen toggle
     useHotkeys([['f', () => isFocused && setIsFullscreen(prev => !prev)]]);
@@ -1570,44 +1564,18 @@ function DBDashboardPage({ presetConfig }: { presetConfig?: Dashboard }) {
     [setUrlActiveTabs],
   );
 
-  // Tick that increments when navigation lands the user on a URL with
-  // `highlightedTileId` set (e.g., re-clicking a Slack alert link). Used to
-  // re-fire scroll-into-view + highlight pulse even when the tile id string is
-  // unchanged.
-  const [highlightTick, setHighlightTick] = useState(0);
-  useEffect(() => {
-    const handler = (newPath: string) => {
-      if (newPath.includes('highlightedTileId=')) {
-        setHighlightTick(t => t + 1);
-      }
-    };
-    router.events.on('routeChangeComplete', handler);
-    return () => {
-      router.events.off('routeChangeComplete', handler);
-    };
-  }, [router.events]);
-
   // When the user arrives via a Slack alert link, the tile may live inside a
   // collapsed container or a non-active tab and therefore not be in the DOM —
   // which would silently break scroll-into-view. Expand the container and
-  // switch to the right tab once per (tileId, tick) so the tile is rendered.
-  const lastAppliedHighlightRef = useRef<string | undefined>(undefined);
+  // switch to the right tab when the highlighted tile changes.
   useEffect(() => {
     if (!dashboard || !highlightedTileId) return;
-    const key = `${highlightedTileId}::${highlightTick}`;
-    if (lastAppliedHighlightRef.current === key) return;
 
     const tile = dashboard.tiles.find(t => t.id === highlightedTileId);
-    if (!tile || !tile.containerId) {
-      lastAppliedHighlightRef.current = key;
-      return;
-    }
+    if (!tile || !tile.containerId) return;
 
     const container = containers.find(c => c.id === tile.containerId);
-    if (!container) {
-      lastAppliedHighlightRef.current = key;
-      return;
-    }
+    if (!container) return;
 
     if (isContainerCollapsed(container)) {
       setUrlExpandedIds(prev => {
@@ -1628,13 +1596,10 @@ function DBDashboardPage({ presetConfig }: { presetConfig?: Dashboard }) {
         [container.id]: tile.tabId!,
       }));
     }
-
-    lastAppliedHighlightRef.current = key;
   }, [
     dashboard,
     containers,
     highlightedTileId,
-    highlightTick,
     isContainerCollapsed,
     getActiveTabId,
     setUrlExpandedIds,
@@ -1732,7 +1697,6 @@ function DBDashboardPage({ presetConfig }: { presetConfig?: Dashboard }) {
         ]}
         onTimeRangeSelect={onTimeRangeSelect}
         isHighlighted={highlightedTileId === chart.id}
-        highlightTick={highlightTick}
         onDismissHighlight={handleDismissHighlight}
         onUpdateChart={newChart => {
           if (!dashboard) return;
@@ -1814,7 +1778,6 @@ function DBDashboardPage({ presetConfig }: { presetConfig?: Dashboard }) {
       granularityOverride,
       granularity,
       highlightedTileId,
-      highlightTick,
       handleDismissHighlight,
       confirm,
       setDashboard,
