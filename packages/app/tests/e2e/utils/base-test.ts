@@ -38,6 +38,18 @@ export const test = base.extend({
           'hdx-local-source',
           JSON.stringify(sources),
         );
+
+        // Hide Next.js 16's dev-mode <nextjs-portal> overlay. It is rendered
+        // at body level and intercepts pointer events on top of fixed/
+        // absolutely-positioned UI elements, breaking clicks on tile actions
+        // in tests. This is a dev-only artifact and never present in prod.
+        const style = document.createElement('style');
+        style.textContent = 'nextjs-portal{display:none!important}';
+        if (document.head) document.head.appendChild(style);
+        else
+          document.addEventListener('DOMContentLoaded', () =>
+            document.head.appendChild(style),
+          );
       },
       [e2eFixtures.connections, e2eFixtures.sources],
     );

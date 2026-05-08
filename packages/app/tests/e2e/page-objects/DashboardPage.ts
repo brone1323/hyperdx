@@ -102,7 +102,7 @@ export class DashboardPage {
       '[data-testid="add-new-tile-menu-item"]',
     );
     this.addSectionMenuItem = page.locator(
-      '[data-testid="add-new-section-menu-item"]',
+      '[data-testid="add-new-group-menu-item"]',
     );
     this.searchInput = page.locator('[data-testid="search-input"]');
     this.searchSubmitButton = page.locator(
@@ -330,6 +330,102 @@ export class DashboardPage {
       '[data-testid="confirm-confirm-button"]',
     );
     await confirmButton.click();
+  }
+
+  /**
+   * Read the chart ids of every rendered tile in DOM order. The id is parsed
+   * from the tile root's `data-testid="dashboard-tile-<id>"` attribute.
+   */
+  async getRenderedTileIds(): Promise<string[]> {
+    const tiles = await this.getTiles().all();
+    const ids: string[] = [];
+    for (const tile of tiles) {
+      const testId = await tile.getAttribute('data-testid');
+      if (testId?.startsWith('dashboard-tile-')) {
+        ids.push(testId.slice('dashboard-tile-'.length));
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Locator for a tile by its chart id (the value after `dashboard-tile-` in
+   * the tile root's data-testid).
+   */
+  getTileById(tileId: string) {
+    return this.page.getByTestId(`dashboard-tile-${tileId}`);
+  }
+
+  /**
+   * Locator for the dismiss-highlight ✕ button shown on the alerted tile.
+   */
+  getTileDismissHighlightButton(tileId: string) {
+    return this.page.getByTestId(`tile-dismiss-highlight-${tileId}`);
+  }
+
+  /**
+   * Visit the dashboard with the alert-link query param set, simulating a
+   * click on a Slack alert link.
+   */
+  async gotoDashboardWithHighlight(dashboardId: string, tileId: string) {
+    await this.page.goto(
+      `/dashboards/${dashboardId}?highlightedTileId=${encodeURIComponent(tileId)}`,
+    );
+  }
+
+  /**
+   * Read the ids of every rendered dashboard section (group/container) in
+   * DOM order, parsed from `data-testid="group-container-<id>"`.
+   */
+  async getRenderedContainerIds(): Promise<string[]> {
+    const containers = await this.page
+      .locator('[data-testid^="group-container-"]')
+      .all();
+    const ids: string[] = [];
+    for (const container of containers) {
+      const testId = await container.getAttribute('data-testid');
+      if (testId?.startsWith('group-container-')) {
+        ids.push(testId.slice('group-container-'.length));
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Locator for a dashboard section/group by its container id.
+   */
+  getContainerById(containerId: string) {
+    return this.page.getByTestId(`group-container-${containerId}`);
+  }
+
+  /**
+   * Click the chevron on a section to toggle its collapsed state.
+   */
+  async toggleContainerCollapse(containerId: string) {
+    await this.page.getByTestId(`group-chevron-${containerId}`).click();
+  }
+
+  /**
+   * Open the "Move to Group" menu for a tile. The tile must be visible —
+   * hovers first to reveal the action buttons.
+   */
+  async openTileMoveMenu(tileId: string) {
+    const tile = this.getTileById(tileId);
+    await tile.hover();
+    await this.page.getByTestId(`tile-move-group-button-${tileId}`).click();
+  }
+
+  /**
+   * Move a tile to the group whose move-menu item label matches `targetLabel`.
+   * For an untabbed group or a 1-tab group this is the group's title; for a
+   * multi-tab group each tab is a separate target rendered with the full
+   * "Tab 1 | Tab 2" label and is harder to target by text alone.
+   */
+  async moveTileToGroupByLabel(tileId: string, targetLabel: string) {
+    await this.openTileMoveMenu(tileId);
+    await this.page
+      .getByRole('menuitem', { name: targetLabel, exact: true })
+      .click();
   }
 
   /**

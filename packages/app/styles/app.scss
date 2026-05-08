@@ -258,12 +258,22 @@ button:focus-visible {
   }
 }
 
-.dashboard-chart-highlighted {
-  animation: highlightedChart 1.5s forwards;
-  border: 1px solid rgb(255 166 0 / 50%);
+// Persistent ring + glow for the tile that triggered an alert. Stays until
+// the user dismisses it (clicking the ✕ clears `highlightedTileId` from the
+// URL, which removes this class).
+.dashboard-chart-highlight-persistent {
+  outline: 2px solid rgb(255 166 0 / 90%);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 4px rgb(255 166 0 / 18%);
 }
 
-@keyframes highlightedChart {
+// Brief attention-grabbing pulse on arrival. Layered on top of the persistent
+// ring; removed after ~1.8s so the steady-state is just the ring.
+.dashboard-chart-highlight-pulse {
+  animation: highlightedChartPulse 1.6s ease-out;
+}
+
+@keyframes highlightedChartPulse {
   0% {
     background-color: rgb(255 166 0 / 50%);
   }
@@ -271,6 +281,11 @@ button:focus-visible {
   100% {
     background-color: transparent;
   }
+}
+
+// Backwards-compat alias: existing tests/snapshots check for this class.
+.dashboard-chart-highlighted {
+  // intentionally empty — visual styles live on the modifier classes above
 }
 
 .muted-thead tr th {

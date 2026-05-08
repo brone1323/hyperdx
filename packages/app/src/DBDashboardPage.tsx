@@ -341,6 +341,8 @@ const Tile = forwardRef(
       onTouchEnd,
       children,
       isHighlighted,
+      highlightTick,
+      onDismissHighlight,
       isSelected,
       onSelect,
     }: {
@@ -366,6 +368,8 @@ const Tile = forwardRef(
       onTouchEnd?: (e: React.TouchEvent) => void;
       children?: React.ReactNode; // Resizer tooltip
       isHighlighted?: boolean;
+      highlightTick?: number;
+      onDismissHighlight?: () => void;
       isSelected?: boolean;
       onSelect?: (tileId: string) => void;
     },
@@ -373,14 +377,32 @@ const Tile = forwardRef(
   ) => {
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [isFocused, setIsFocused] = useState(false);
+    const [isPulsing, setIsPulsing] = useState(false);
 
     useEffect(() => {
-      if (isHighlighted) {
+      if (!isHighlighted) {
+        setIsPulsing(false);
+        return;
+      }
+      // Drop the pulse class first, then re-apply on the next frame. This
+      // restarts the keyframe animation when the user re-clicks the same
+      // Slack link (highlightTick changes but isHighlighted stays true).
+      // The frame delay also ensures the tile's DOM node is mounted — a tile
+      // inside a just-expanded container or a just-switched tab needs the
+      // container/tab effects to flush before scrollIntoView can find it.
+      setIsPulsing(false);
+      const raf = requestAnimationFrame(() => {
+        setIsPulsing(true);
         document
           .getElementById(`chart-${chart.id}`)
-          ?.scrollIntoView({ behavior: 'smooth' });
-      }
-    }, [chart.id, isHighlighted]);
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      const t = setTimeout(() => setIsPulsing(false), 1800);
+      return () => {
+        cancelAnimationFrame(raf);
+        clearTimeout(t);
+      };
+    }, [chart.id, isHighlighted, highlightTick]);
 
     // YouTube-style 'f' key shortcut for fullscreen toggle
     useHotkeys([['f', () => isFocused && setIsFullscreen(prev => !prev)]]);
@@ -882,13 +904,17 @@ const Tile = forwardRef(
       ],
     );
 
+    const highlightClassName = isHighlighted
+      ? `dashboard-chart-highlighted dashboard-chart-highlight-persistent${
+          isPulsing ? ' dashboard-chart-highlight-pulse' : ''
+        }`
+      : '';
+
     return (
       <>
         <div
           data-testid={`dashboard-tile-${chart.id}`}
-          className={`p-2 pt-0 ${className} d-flex flex-column bg-muted cursor-grab rounded ${
-            isHighlighted && 'dashboard-chart-highlighted'
-          }`}
+          className={`p-2 pt-0 ${className} d-flex flex-column bg-muted cursor-grab rounded ${highlightClassName}`}
           id={`chart-${chart.id}`}
           onMouseOver={() => {
             setHovered(true);
@@ -934,6 +960,29 @@ const Tile = forwardRef(
                 opacity: 0.6,
               }}
             />
+          )}
+          {isHighlighted && onDismissHighlight && (
+            <Tooltip label="Dismiss alert highlight">
+              <ActionIcon
+                size="sm"
+                variant="secondary"
+                aria-label="Dismiss alert highlight"
+                data-testid={`tile-dismiss-highlight-${chart.id}`}
+                onMouseDown={e => e.stopPropagation()}
+                onClick={e => {
+                  e.stopPropagation();
+                  onDismissHighlight();
+                }}
+                style={{
+                  position: 'absolute',
+                  top: 6,
+                  right: 6,
+                  zIndex: 3,
+                }}
+              >
+                <IconX size={14} />
+              </ActionIcon>
+            </Tooltip>
           )}
           <div
             className="fs-7 text-muted flex-grow-1 overflow-hidden cursor-default"
@@ -1194,7 +1243,8 @@ function DBDashboardPage({ presetConfig }: { presetConfig?: Dashboard }) {
   const { data: sources } = useSources();
   const { data: connections } = useConnections();
 
-  const [highlightedTileId] = useQueryState('highlightedTileId');
+  const [highlightedTileId, setHighlightedTileId] =
+    useQueryState('highlightedTileId');
   const tableConnections = useMemo(() => {
     if (!dashboard) return [];
     const tc: TableConnection[] = [];
@@ -1520,6 +1570,81 @@ function DBDashboardPage({ presetConfig }: { presetConfig?: Dashboard }) {
     [setUrlActiveTabs],
   );
 
+  // Tick that increments when navigation lands the user on a URL with
+  // `highlightedTileId` set (e.g., re-clicking a Slack alert link). Used to
+  // re-fire scroll-into-view + highlight pulse even when the tile id string is
+  // unchanged.
+  const [highlightTick, setHighlightTick] = useState(0);
+  useEffect(() => {
+    const handler = (newPath: string) => {
+      if (newPath.includes('highlightedTileId=')) {
+        setHighlightTick(t => t + 1);
+      }
+    };
+    router.events.on('routeChangeComplete', handler);
+    return () => {
+      router.events.off('routeChangeComplete', handler);
+    };
+  }, [router.events]);
+
+  // When the user arrives via a Slack alert link, the tile may live inside a
+  // collapsed container or a non-active tab and therefore not be in the DOM —
+  // which would silently break scroll-into-view. Expand the container and
+  // switch to the right tab once per (tileId, tick) so the tile is rendered.
+  const lastAppliedHighlightRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!dashboard || !highlightedTileId) return;
+    const key = `${highlightedTileId}::${highlightTick}`;
+    if (lastAppliedHighlightRef.current === key) return;
+
+    const tile = dashboard.tiles.find(t => t.id === highlightedTileId);
+    if (!tile || !tile.containerId) {
+      lastAppliedHighlightRef.current = key;
+      return;
+    }
+
+    const container = containers.find(c => c.id === tile.containerId);
+    if (!container) {
+      lastAppliedHighlightRef.current = key;
+      return;
+    }
+
+    if (isContainerCollapsed(container)) {
+      setUrlExpandedIds(prev => {
+        const next = new Set(prev ?? []);
+        next.add(container.id);
+        return Array.from(next);
+      });
+    }
+
+    if (
+      container.tabs &&
+      container.tabs.length >= 2 &&
+      tile.tabId &&
+      getActiveTabId(container) !== tile.tabId
+    ) {
+      setUrlActiveTabs(prev => ({
+        ...(prev ?? {}),
+        [container.id]: tile.tabId!,
+      }));
+    }
+
+    lastAppliedHighlightRef.current = key;
+  }, [
+    dashboard,
+    containers,
+    highlightedTileId,
+    highlightTick,
+    isContainerCollapsed,
+    getActiveTabId,
+    setUrlExpandedIds,
+    setUrlActiveTabs,
+  ]);
+
+  const handleDismissHighlight = useCallback(() => {
+    setHighlightedTileId(null);
+  }, [setHighlightedTileId]);
+
   // Valid move targets: groups and individual tabs within groups
   const moveTargetContainers = useMemo<MoveTarget[]>(() => {
     const targets: MoveTarget[] = [];
@@ -1607,6 +1732,8 @@ function DBDashboardPage({ presetConfig }: { presetConfig?: Dashboard }) {
         ]}
         onTimeRangeSelect={onTimeRangeSelect}
         isHighlighted={highlightedTileId === chart.id}
+        highlightTick={highlightTick}
+        onDismissHighlight={handleDismissHighlight}
         onUpdateChart={newChart => {
           if (!dashboard) return;
           setDashboard(
@@ -1687,6 +1814,8 @@ function DBDashboardPage({ presetConfig }: { presetConfig?: Dashboard }) {
       granularityOverride,
       granularity,
       highlightedTileId,
+      highlightTick,
+      handleDismissHighlight,
       confirm,
       setDashboard,
       where,
