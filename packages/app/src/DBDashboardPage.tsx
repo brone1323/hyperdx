@@ -389,15 +389,16 @@ const Tile = forwardRef(
         return;
       }
       const el = document.getElementById(`chart-${chart.id}`);
-      if (!el) return;
-      // Direct scrollTop math because scrollIntoView is unreliable with
-      // RGL's absolute-positioned tiles: on first paint a tile may report a
-      // pre-layout position, making the scroll a no-op that sticks even
-      // after layout settles. Re-reading rects on the next frame and at two
-      // short settle delays recovers the correct position.
-      const scrollToCenter = () => {
-        const scroller = document.getElementById(DASHBOARD_SCROLLER_ID);
-        if (!scroller) return;
+      const scroller = document.getElementById(DASHBOARD_SCROLLER_ID);
+      if (!el || !scroller) return;
+
+      // react-grid-layout positions tiles asynchronously after
+      // WidthProvider measures the container, so a single scroll at mount
+      // would land on a stale rect. Observe the RGL grid instead:
+      // ResizeObserver fires once on observe() (gives us the initial
+      // scroll) and again whenever the grid's height changes as tiles are
+      // repositioned, so we re-center until the layout actually settles.
+      const centerTile = () => {
         const { top: tileTop, height: tileHeight } = el.getBoundingClientRect();
         const { top: scrollerTop, height: scrollerHeight } =
           scroller.getBoundingClientRect();
@@ -408,18 +409,13 @@ const Tile = forwardRef(
             (scrollerHeight - tileHeight) / 2,
         );
       };
+      const ro = new ResizeObserver(centerTile);
+      ro.observe(el.closest('.react-grid-layout') ?? el);
 
-      const raf = requestAnimationFrame(() => {
-        scrollToCenter();
-        setIsPulsing(true);
-      });
-      const t1 = setTimeout(scrollToCenter, 150);
-      const t2 = setTimeout(scrollToCenter, 400);
+      setIsPulsing(true);
       const stopPulse = setTimeout(() => setIsPulsing(false), 1800);
       return () => {
-        cancelAnimationFrame(raf);
-        clearTimeout(t1);
-        clearTimeout(t2);
+        ro.disconnect();
         clearTimeout(stopPulse);
       };
     }, [chart.id, isHighlighted]);
