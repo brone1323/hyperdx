@@ -384,27 +384,53 @@ const Tile = forwardRef(
         setIsPulsing(false);
         return;
       }
-      // Double-RAF + instant scroll. The first RAF defers past the current
-      // commit; the second waits one more frame so react-grid-layout's
-      // measure-then-position pass settles before we compute the scroll
-      // target. Instant (not smooth) scroll avoids the case where a layout
-      // shift mid-animation leaves us short of the target — the cost is no
-      // gentle scroll-in animation, but the highlight ring + pulse already
-      // signals "here", so the motion isn't load-bearing.
-      let raf2 = 0;
-      const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => {
-          setIsPulsing(true);
-          document
-            .getElementById(`chart-${chart.id}`)
-            ?.scrollIntoView({ behavior: 'auto', block: 'center' });
-        });
+      const el = document.getElementById(`chart-${chart.id}`);
+      if (!el) return;
+      // Center the tile in the dashboard's scroll container. We compute and
+      // set `scrollTop` directly rather than calling `scrollIntoView` because
+      // the dashboard's outer scroller is `#app-content-scroll-container`
+      // (see packages/app/src/layout.tsx) and `scrollIntoView` has
+      // inconsistent behaviour with nested transformed children: on first
+      // paint a tile may report a "natural" position before react-grid-
+      // layout's measure-then-position pass settles, and a no-op scroll
+      // gets baked in. By reading the rects at known checkpoints (next
+      // frame, plus a couple of layout-settle ticks) and writing scrollTop
+      // each time, we recover the right position even when the layout
+      // shifts after the highlight effect first fires.
+      const SCROLLER_ID = 'app-content-scroll-container';
+      const centerTileInScroller = () => {
+        const scroller = document.getElementById(SCROLLER_ID);
+        if (!scroller) return;
+        const tileRect = el.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        const targetScrollTop =
+          scroller.scrollTop +
+          (tileRect.top - scrollerRect.top) -
+          (scrollerRect.height - tileRect.height) / 2;
+        scroller.scrollTop = Math.max(0, targetScrollTop);
+      };
+      let cancelled = false;
+      const tick = (delay: number) =>
+        setTimeout(() => {
+          if (!cancelled) centerTileInScroller();
+        }, delay);
+      // Initial scroll on next frame so React has flushed the commit and
+      // RGL's transforms are in place.
+      const raf = requestAnimationFrame(() => {
+        if (cancelled) return;
+        centerTileInScroller();
+        setIsPulsing(true);
       });
-      const t = setTimeout(() => setIsPulsing(false), 1800);
+      // Settle-passes for layout shifts (charts loading inside tiles, etc.).
+      const t1 = tick(150);
+      const t2 = tick(400);
+      const stopPulsing = setTimeout(() => setIsPulsing(false), 1800);
       return () => {
-        cancelAnimationFrame(raf1);
-        if (raf2) cancelAnimationFrame(raf2);
-        clearTimeout(t);
+        cancelled = true;
+        cancelAnimationFrame(raf);
+        clearTimeout(t1);
+        clearTimeout(t2);
+        clearTimeout(stopPulsing);
       };
     }, [chart.id, isHighlighted]);
 
