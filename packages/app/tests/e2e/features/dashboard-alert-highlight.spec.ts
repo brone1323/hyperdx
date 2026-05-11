@@ -105,6 +105,87 @@ test.describe(
     );
 
     test(
+      'centers a partially-offscreen tile in the viewport',
+      { tag: '@full-stack' },
+      async ({ page }) => {
+        // Small viewport so tile layout spills below the fold. Regression
+        // case: a tile "just outside" the initial scroll view was failing to
+        // scroll properly because scrollIntoView ran before react-grid-layout
+        // had settled its measure-then-position pass.
+        await page.setViewportSize({ width: 1280, height: 600 });
+
+        await test.step('Create a dashboard with several tiles so some sit below the fold', async () => {
+          await dashboardPage.goto();
+          await dashboardPage.createNewDashboard();
+          await dashboardPage.addTileWithConfig(`Tile A ${Date.now()}`);
+          await dashboardPage.addTileWithConfig(`Tile B ${Date.now()}`);
+          await dashboardPage.addTileWithConfig(`Tile C ${Date.now()}`);
+          await dashboardPage.addTileWithConfig(`Tile D ${Date.now()}`);
+          await expect(dashboardPage.getTiles()).toHaveCount(4);
+        });
+
+        const dashboardId = dashboardPage.getCurrentDashboardId();
+        const tileIds = await dashboardPage.getRenderedTileIds();
+        expect(tileIds).toHaveLength(4);
+
+        // Find a tile that is at least partially below the fold on initial
+        // load. We pick the first such tile so it sits "just outside" the
+        // viewport — the exact bug case the user reported.
+        let targetTileId = '';
+        const viewportSize = page.viewportSize();
+        const viewportHeight = viewportSize ? viewportSize.height : 600;
+        for (const id of tileIds) {
+          const box = await dashboardPage.getTileById(id).boundingBox();
+          if (box && box.y + box.height > viewportHeight) {
+            targetTileId = id;
+            break;
+          }
+        }
+        expect(
+          targetTileId,
+          'expected at least one tile below the fold',
+        ).not.toBe('');
+
+        await test.step('Navigate with ?highlightedTileId set', async () => {
+          await dashboardPage.gotoDashboardWithHighlight(
+            dashboardId,
+            targetTileId,
+          );
+          const targetTile = dashboardPage.getTileById(targetTileId);
+          await expect(targetTile).toHaveClass(
+            /dashboard-chart-highlight-persistent/,
+          );
+        });
+
+        await test.step('Tile is fully visible and roughly centered in the viewport', async () => {
+          const result = await dashboardPage
+            .getTileById(targetTileId)
+            .evaluate(el => {
+              const r = el.getBoundingClientRect();
+              return {
+                top: r.top,
+                bottom: r.bottom,
+                height: r.height,
+                viewportHeight: window.innerHeight,
+                scrollY: window.scrollY,
+              };
+            });
+          // The page actually scrolled.
+          expect(result.scrollY).toBeGreaterThan(50);
+          // The tile is fully inside the viewport.
+          expect(result.top).toBeGreaterThanOrEqual(0);
+          expect(result.bottom).toBeLessThanOrEqual(result.viewportHeight);
+          // The tile's vertical center is within 25% of the viewport center.
+          const tileCenter = result.top + result.height / 2;
+          const viewportCenter = result.viewportHeight / 2;
+          expect(Math.abs(tileCenter - viewportCenter)).toBeLessThan(
+            result.viewportHeight * 0.25,
+          );
+        });
+      },
+    );
+
+    test(
       'auto-expands a collapsed section to reveal and highlight the alerted tile',
       { tag: '@full-stack' },
       async () => {

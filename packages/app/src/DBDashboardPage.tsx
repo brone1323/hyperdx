@@ -382,18 +382,26 @@ const Tile = forwardRef(
         setIsPulsing(false);
         return;
       }
-      // Defer to the next frame so the container expand / tab switch effects
-      // can flush before scrollIntoView runs — otherwise a tile inside a
-      // just-expanded container is not yet in the DOM.
-      const raf = requestAnimationFrame(() => {
-        setIsPulsing(true);
-        document
-          .getElementById(`chart-${chart.id}`)
-          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // Double-RAF + instant scroll. The first RAF defers past the current
+      // commit; the second waits one more frame so react-grid-layout's
+      // measure-then-position pass settles before we compute the scroll
+      // target. Instant (not smooth) scroll avoids the case where a layout
+      // shift mid-animation leaves us short of the target — the cost is no
+      // gentle scroll-in animation, but the highlight ring + pulse already
+      // signals "here", so the motion isn't load-bearing.
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          setIsPulsing(true);
+          document
+            .getElementById(`chart-${chart.id}`)
+            ?.scrollIntoView({ behavior: 'auto', block: 'center' });
+        });
       });
       const t = setTimeout(() => setIsPulsing(false), 1800);
       return () => {
-        cancelAnimationFrame(raf);
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
         clearTimeout(t);
       };
     }, [chart.id, isHighlighted]);
