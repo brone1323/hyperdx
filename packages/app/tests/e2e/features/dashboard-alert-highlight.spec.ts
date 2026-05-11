@@ -162,24 +162,34 @@ test.describe(
             .getTileById(targetTileId)
             .evaluate(el => {
               const r = el.getBoundingClientRect();
+              // The dashboard scrolls inside `#app-content-scroll-container`
+              // (see packages/app/src/layout.tsx), not the window. Measure
+              // that container's scrollTop, not window.scrollY.
+              const scroller = document.getElementById(
+                'app-content-scroll-container',
+              );
+              const scrollerRect = scroller?.getBoundingClientRect();
               return {
                 top: r.top,
                 bottom: r.bottom,
                 height: r.height,
-                viewportHeight: window.innerHeight,
-                scrollY: window.scrollY,
+                scrollerTop: scrollerRect?.top ?? 0,
+                scrollerHeight: scrollerRect?.height ?? window.innerHeight,
+                scrollTop: scroller?.scrollTop ?? 0,
               };
             });
-          // The page actually scrolled.
-          expect(result.scrollY).toBeGreaterThan(50);
-          // The tile is fully inside the viewport.
-          expect(result.top).toBeGreaterThanOrEqual(0);
-          expect(result.bottom).toBeLessThanOrEqual(result.viewportHeight);
-          // The tile's vertical center is within 25% of the viewport center.
+          // The scroll container actually scrolled.
+          expect(result.scrollTop).toBeGreaterThan(50);
+          // The tile is fully inside the scroll container's visible area.
+          expect(result.top).toBeGreaterThanOrEqual(result.scrollerTop);
+          expect(result.bottom).toBeLessThanOrEqual(
+            result.scrollerTop + result.scrollerHeight,
+          );
+          // The tile's vertical center is within 25% of the scroller's center.
           const tileCenter = result.top + result.height / 2;
-          const viewportCenter = result.viewportHeight / 2;
-          expect(Math.abs(tileCenter - viewportCenter)).toBeLessThan(
-            result.viewportHeight * 0.25,
+          const scrollerCenter = result.scrollerTop + result.scrollerHeight / 2;
+          expect(Math.abs(tileCenter - scrollerCenter)).toBeLessThan(
+            result.scrollerHeight * 0.25,
           );
         });
       },
