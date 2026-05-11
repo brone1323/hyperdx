@@ -320,10 +320,6 @@ const whereLanguageParser = parseAsString.withDefault(
   typeof window !== 'undefined' ? (getStoredLanguage() ?? 'lucene') : 'lucene',
 );
 
-// The dashboard page scrolls inside this container (see packages/app/src/layout.tsx),
-// not the window. window.scrollY is always 0 on the dashboard.
-const DASHBOARD_SCROLLER_ID = 'app-content-scroll-container';
-
 const Tile = forwardRef(
   (
     {
@@ -389,33 +385,27 @@ const Tile = forwardRef(
         return;
       }
       const el = document.getElementById(`chart-${chart.id}`);
-      const scroller = document.getElementById(DASHBOARD_SCROLLER_ID);
-      if (!el || !scroller) return;
+      if (!el) return;
 
-      // react-grid-layout positions tiles asynchronously after
-      // WidthProvider measures the container, so a single scroll at mount
-      // would land on a stale rect. Observe the RGL grid instead:
-      // ResizeObserver fires once on observe() (gives us the initial
-      // scroll) and again whenever the grid's height changes as tiles are
-      // repositioned, so we re-center until the layout actually settles.
-      const centerTile = () => {
-        const { top: tileTop, height: tileHeight } = el.getBoundingClientRect();
-        const { top: scrollerTop, height: scrollerHeight } =
-          scroller.getBoundingClientRect();
-        scroller.scrollTop = Math.max(
-          0,
-          scroller.scrollTop +
-            (tileTop - scrollerTop) -
-            (scrollerHeight - tileHeight) / 2,
-        );
+      // Re-issue scrollIntoView on every animation frame for ~600ms. RGL's
+      // measure pass and async chart loads keep shifting the tile after
+      // the first call, so a single scroll lands on a stale rect. Running
+      // every frame for half a second is the simplest way to settle on the
+      // final position; the browser ignores no-op scrolls.
+      const deadline = performance.now() + 600;
+      let frameId = 0;
+      const tick = () => {
+        el.scrollIntoView({ block: 'center', inline: 'nearest' });
+        if (performance.now() < deadline) {
+          frameId = requestAnimationFrame(tick);
+        }
       };
-      const ro = new ResizeObserver(centerTile);
-      ro.observe(el.closest('.react-grid-layout') ?? el);
+      frameId = requestAnimationFrame(tick);
 
       setIsPulsing(true);
       const stopPulse = setTimeout(() => setIsPulsing(false), 1800);
       return () => {
-        ro.disconnect();
+        cancelAnimationFrame(frameId);
         clearTimeout(stopPulse);
       };
     }, [chart.id, isHighlighted]);
